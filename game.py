@@ -194,8 +194,16 @@ class Game:
         self.screen = pygame.display.set_mode((WINDOW_WIDTH, WINDOW_HEIGHT))
         pygame.display.set_caption("挖宝铺路游戏")
         self.clock = pygame.time.Clock()
-        self.font = pygame.font.Font(None, 24)
-        self.large_font = pygame.font.Font(None, 36)
+        try:
+            self.font = pygame.font.SysFont("microsoftyahei", 24)
+            self.large_font = pygame.font.SysFont("microsoftyahei", 36)
+        except:
+            try:
+                self.font = pygame.font.SysFont("simsun", 24)
+                self.large_font = pygame.font.SysFont("simsun", 36)
+            except:
+                self.font = pygame.font.Font(None, 24)
+                self.large_font = pygame.font.Font(None, 36)
         
         self.reset_game()
     
@@ -515,26 +523,30 @@ class Game:
         center_x = rect.centerx
         center_y = rect.centery
         
-        # 堵路牌中心是红色
-        pygame.draw.circle(self.screen, RED, (center_x, center_y), 10)
-        pygame.draw.circle(self.screen, BLACK, (center_x, center_y), 10, 2)
-        
-        # 绘制通路但很短
+        # 绘制通路到边缘的路径（和通路牌一样），用灰色
         path_width = 12
-        path_length = 15
         for direction in directions:
             if direction == Direction.UP:
-                pygame.draw.rect(self.screen, GRAY,
-                               (center_x - path_width//2, center_y - path_length, path_width, path_length))
+                pygame.draw.rect(self.screen, GRAY, 
+                               (center_x - path_width//2, rect.top, path_width, center_y - rect.top))
             elif direction == Direction.RIGHT:
                 pygame.draw.rect(self.screen, GRAY,
-                               (center_x, center_y - path_width//2, path_length, path_width))
+                               (center_x, center_y - path_width//2, rect.right - center_x, path_width))
             elif direction == Direction.DOWN:
                 pygame.draw.rect(self.screen, GRAY,
-                               (center_x - path_width//2, center_y, path_width, path_length))
+                               (center_x - path_width//2, center_y, path_width, rect.bottom - center_y))
             elif direction == Direction.LEFT:
                 pygame.draw.rect(self.screen, GRAY,
-                               (center_x - path_length, center_y - path_width//2, path_length, path_width))
+                               (rect.left, center_y - path_width//2, center_x - rect.left, path_width))
+        
+        # 中心画红色的X表示堵死
+        pygame.draw.line(self.screen, RED, 
+                        (center_x - 10, center_y - 10), 
+                        (center_x + 10, center_y + 10), 4)
+        pygame.draw.line(self.screen, RED, 
+                        (center_x + 10, center_y - 10), 
+                        (center_x - 10, center_y + 10), 4)
+        pygame.draw.circle(self.screen, BLACK, (center_x, center_y), 10, 2)
     
     def draw_card_preview(self, card: Card, x: int, y: int, size: int = 60):
         rect = pygame.Rect(x, y, size, size)
@@ -709,25 +721,32 @@ class Game:
     def handle_click(self, pos):
         player = self.get_current_player()
         
-        # 检查是否点击了手牌
-        if self.phase == "select_card":
-            hand_count = player.hand_count()
-            if hand_count > 0:
-                card_width = 60
-                card_height = 60
-                spacing = 10
-                total_width = hand_count * card_width + (hand_count - 1) * spacing
-                start_x = (WINDOW_WIDTH - total_width) // 2
-                start_y = WINDOW_HEIGHT - card_height - 20
+        # 检查是否点击了手牌（任何阶段都可以点击手牌切换选择）
+        hand_count = player.hand_count()
+        if hand_count > 0:
+            card_width = 60
+            card_height = 60
+            spacing = 10
+            total_width = hand_count * card_width + (hand_count - 1) * spacing
+            start_x = (WINDOW_WIDTH - total_width) // 2
+            start_y = WINDOW_HEIGHT - card_height - 20
+            
+            for i in range(hand_count):
+                x = start_x + i * (card_width + spacing)
+                y = start_y
+                rect = pygame.Rect(x, y, card_width, card_height)
                 
-                for i in range(hand_count):
-                    x = start_x + i * (card_width + spacing)
-                    y = start_y
-                    rect = pygame.Rect(x, y, card_width, card_height)
-                    
-                    if rect.collidepoint(pos):
+                if rect.collidepoint(pos):
+                    # 如果点击的是已选中的牌，则取消选择
+                    if self.selected_card_index == i:
+                        self.phase = "select_card"
+                        self.selected_card = None
+                        self.selected_card_index = None
+                        self.rotation_count = 0
+                    else:
+                        # 否则选择新的牌
                         self.select_card(i)
-                        return
+                    return
         
         # 检查是否点击了棋盘
         board_x = (WINDOW_WIDTH - GRID_COLS * CELL_SIZE) // 2
@@ -772,13 +791,21 @@ class Game:
     def handle_key(self, key):
         player = self.get_current_player()
         
-        if self.phase == "select_card":
-            # 数字键选择牌
-            if pygame.K_1 <= key <= pygame.K_9:
-                card_index = key - pygame.K_1
-                if card_index < player.hand_count():
+        # 数字键在任何阶段都可以切换选择手牌
+        if pygame.K_1 <= key <= pygame.K_9:
+            card_index = key - pygame.K_1
+            if card_index < player.hand_count():
+                # 如果点击的是已选中的牌，则取消选择
+                if self.selected_card_index == card_index:
+                    self.phase = "select_card"
+                    self.selected_card = None
+                    self.selected_card_index = None
+                    self.rotation_count = 0
+                else:
                     self.select_card(card_index)
-            
+            return
+        
+        if self.phase == "select_card":
             # 跳过回合
             if key == pygame.K_SPACE:
                 if self.deck:
