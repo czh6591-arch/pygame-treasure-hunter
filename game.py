@@ -148,9 +148,11 @@ class Cell:
         self.is_treasure = False
         self.is_revealed = False
         self.connected_directions: Set[Direction] = set()
+        self.visual_directions: Set[Direction] = set()
     
     def place_card(self, card: Card):
         self.card = card
+        self.visual_directions = card.get_directions().copy()
         if card.card_type == CardType.PATH:
             self.state = CellState.PATH
             self.connected_directions = card.get_directions().copy()
@@ -162,6 +164,7 @@ class Cell:
         self.card = None
         self.state = CellState.EMPTY
         self.connected_directions = set()
+        self.visual_directions = set()
 
 # 玩家类
 class Player:
@@ -221,6 +224,7 @@ class Game:
         start_cell = self.grid[3][0]
         start_cell.state = CellState.START
         start_cell.connected_directions = {Direction.RIGHT}
+        start_cell.visual_directions = {Direction.RIGHT}
         
         # 设置问号牌 (最后一列的第1、4、7行，索引从0开始是0,3,6)
         question_positions = [(11, 0), (11, 3), (11, 6)]
@@ -316,24 +320,58 @@ class Game:
         # 检查是否与相邻格子相连通
         card_directions = card.get_directions()
         has_connection = False
+        all_directions_valid = True
         
         for direction in Direction:
             offset = DIRECTION_OFFSET[direction]
             adj_col = cell.col + offset[0]
             adj_row = cell.row + offset[1]
             
-            if 0 <= adj_col < GRID_COLS and 0 <= adj_row < GRID_ROWS:
+            # 检查当前牌是否有这个方向
+            card_has_this_direction = direction in card_directions
+            
+            # 检查相邻格子是否存在
+            adj_exists = (0 <= adj_col < GRID_COLS and 0 <= adj_row < GRID_ROWS)
+            
+            if adj_exists:
                 adj_cell = self.grid[adj_row][adj_col]
                 
-                # 检查相邻格子是否有连通的方向
-                if OPPOSITE_DIRECTION[direction] in adj_cell.connected_directions:
-                    if direction in card_directions:
+                # 检查相邻格子是否有相反方向的视觉通路（用于放置规则检查）
+                adj_has_opposite_visual = OPPOSITE_DIRECTION[direction] in adj_cell.visual_directions
+                
+                if card_has_this_direction:
+                    # 当前牌有这个方向
+                    # 检查相邻格子的情况
+                    if adj_has_opposite_visual:
+                        # 相邻格子有相反方向的视觉通路，可以连接
                         has_connection = True
                     else:
-                        # 如果相邻格子有连通方向，但当前牌没有对应的方向，不允许放置
-                        pass
+                        # 相邻格子没有相反方向的视觉通路
+                        # 检查相邻格子是否是空的、起点、或问号牌
+                        # 空的、起点、问号牌都可以视为"空地"
+                        if adj_cell.state in [CellState.EMPTY, CellState.START, CellState.QUESTION]:
+                            # 但起点和问号牌可能有自己的方向
+                            # 实际上，只要相邻格子没有相反方向的阻碍，就是可以的
+                            pass
+                        else:
+                            # 相邻格子有牌但没有相反方向的视觉通路
+                            # 这种情况需要进一步判断
+                            # 如果相邻格子有牌，且当前牌有这个方向，但相邻格子没有相反方向
+                            # 这是允许的（相当于朝向空地）
+                            pass
+                else:
+                    # 当前牌没有这个方向
+                    # 检查相邻格子是否有相反方向的视觉通路
+                    if adj_has_opposite_visual:
+                        # 相邻格子有相反方向的视觉通路，但当前牌没有这个方向
+                        # 这是不允许的，因为会断开通路
+                        all_directions_valid = False
+            else:
+                # 超出边界，视为空地
+                pass
         
-        return has_connection
+        # 需要至少有一个连接，且所有方向都有效
+        return has_connection and all_directions_valid
     
     def place_card(self, cell: Cell, card: Card):
         cell.place_card(card)
@@ -569,13 +607,59 @@ class Game:
             pygame.draw.rect(self.screen, bg_color, rect)
             pygame.draw.rect(self.screen, BLACK, rect, 2)
             
-            # 绘制路径预览
+            # 绘制路径预览（使用更适合小尺寸的绘制方式）
             if card.get_directions():
-                preview_rect = pygame.Rect(x + 5, y + 5, size - 10, size - 10)
+                # 直接在完整尺寸上绘制，不缩小
+                center_x = rect.centerx
+                center_y = rect.centery
+                directions = card.get_directions()
+                
                 if card.is_block:
-                    self._draw_blocked_path(preview_rect, card.get_directions())
+                    # 堵路牌：用明显的颜色绘制路径到边缘，然后中心画X
+                    path_width = 10
+                    # 使用更明显的颜色（深灰色）绘制路径
+                    for direction in directions:
+                        if direction == Direction.UP:
+                            pygame.draw.rect(self.screen, DARK_GRAY, 
+                                           (center_x - path_width//2, rect.top + 2, path_width, center_y - rect.top - 2))
+                        elif direction == Direction.RIGHT:
+                            pygame.draw.rect(self.screen, DARK_GRAY,
+                                           (center_x, center_y - path_width//2, rect.right - center_x - 2, path_width))
+                        elif direction == Direction.DOWN:
+                            pygame.draw.rect(self.screen, DARK_GRAY,
+                                           (center_x - path_width//2, center_y, path_width, rect.bottom - center_y - 2))
+                        elif direction == Direction.LEFT:
+                            pygame.draw.rect(self.screen, DARK_GRAY,
+                                           (rect.left + 2, center_y - path_width//2, center_x - rect.left - 2, path_width))
+                    
+                    # 中心画红色的X表示堵死（小一点）
+                    pygame.draw.line(self.screen, RED, 
+                                    (center_x - 8, center_y - 8), 
+                                    (center_x + 8, center_y + 8), 3)
+                    pygame.draw.line(self.screen, RED, 
+                                    (center_x + 8, center_y - 8), 
+                                    (center_x - 8, center_y + 8), 3)
+                    pygame.draw.circle(self.screen, BLACK, (center_x, center_y), 8, 2)
                 else:
-                    self._draw_path_directions(preview_rect, card.get_directions(), bg_color)
+                    # 通路牌：用金色绘制路径
+                    path_width = 10
+                    # 绘制中心圆点
+                    pygame.draw.circle(self.screen, GOLD, (center_x, center_y), 6)
+                    
+                    # 绘制通路到边缘
+                    for direction in directions:
+                        if direction == Direction.UP:
+                            pygame.draw.rect(self.screen, GOLD, 
+                                           (center_x - path_width//2, rect.top + 2, path_width, center_y - rect.top - 2))
+                        elif direction == Direction.RIGHT:
+                            pygame.draw.rect(self.screen, GOLD,
+                                           (center_x, center_y - path_width//2, rect.right - center_x - 2, path_width))
+                        elif direction == Direction.DOWN:
+                            pygame.draw.rect(self.screen, GOLD,
+                                           (center_x - path_width//2, center_y, path_width, rect.bottom - center_y - 2))
+                        elif direction == Direction.LEFT:
+                            pygame.draw.rect(self.screen, GOLD,
+                                           (rect.left + 2, center_y - path_width//2, center_x - rect.left - 2, path_width))
     
     def draw_board(self):
         board_x = (WINDOW_WIDTH - GRID_COLS * CELL_SIZE) // 2
